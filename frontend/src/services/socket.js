@@ -44,7 +44,28 @@ export const initSocket = (token, deviceId) => {
 
   socket.on('disconnect', (reason) => {
     console.log('[BAKWAS Real-Time] Socket disconnected:', reason);
+    if (reason === 'io server disconnect' || reason === 'transport close') {
+      setTimeout(() => {
+        if (socket && !socket.connected) socket.connect();
+      }, 1000);
+    }
   });
+
+  // Reconnect automatically when network restores or user focuses tab
+  if (isBrowser && !window._bakwasSocketListenersAttached) {
+    window._bakwasSocketListenersAttached = true;
+    window.addEventListener('online', () => {
+      if (socket && !socket.connected) {
+        console.log('[BAKWAS Real-Time] Network back online, reconnecting socket...');
+        socket.connect();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && socket && !socket.connected) {
+        socket.connect();
+      }
+    });
+  }
 
   return socket;
 };

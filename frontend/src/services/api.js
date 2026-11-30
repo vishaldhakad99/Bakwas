@@ -67,11 +67,12 @@ api.interceptors.response.use(
     const originalRequest = error.config;
     if (!originalRequest) return Promise.reject(error);
 
-    // Automatic Fallback Retry: If request failed with 504, 502, 405, or ERR_NETWORK on relative path,
+    // Automatic Fallback Retry: If request failed with 504, 503, 502, 405, or ERR_NETWORK on relative path,
     // seamlessly retry directly against live Render cloud backend!
     const isNetworkOrGatewayErr =
       error.code === 'ERR_NETWORK' ||
       error.response?.status === 504 ||
+      error.response?.status === 503 ||
       error.response?.status === 502 ||
       error.response?.status === 405;
 
@@ -83,6 +84,18 @@ api.interceptors.response.use(
       originalRequest._hasFallbackRetried = true;
       originalRequest.baseURL = 'https://bakwas-fpfn.onrender.com/api';
       console.warn('[BAKWAS API] Network failover: retrying via direct cloud backend...');
+      return api(originalRequest);
+    }
+
+    // Automatic Server Wake-Up Retry (Handles cold start without throwing unhandled error to UI)
+    if (
+      isNetworkOrGatewayErr &&
+      (!originalRequest._retryCount || originalRequest._retryCount < 3)
+    ) {
+      originalRequest._retryCount = (originalRequest._retryCount || 0) + 1;
+      const delayMs = originalRequest._retryCount * 2000;
+      console.warn(`[BAKWAS API] Server waking up / reconnecting... Retrying attempt ${originalRequest._retryCount} in ${delayMs}ms`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
       return api(originalRequest);
     }
 
