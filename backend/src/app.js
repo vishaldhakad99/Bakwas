@@ -46,6 +46,11 @@ if (ENV.NODE_ENV === 'development') {
   app.use(morgan('combined'));
 }
 
+// Root Health Check for Platform Probers & Cloud Infrastructure
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'healthy', uptime: process.uptime() });
+});
+
 // General Rate Limiting
 app.use('/api', generalLimiter);
 

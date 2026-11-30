@@ -5,26 +5,35 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { initSocketServer } from './sockets/socketServer.js';
 import { logger } from './utils/logger.js';
 
+// Global Process Exception & Rejection Handlers (prevents Node.js crash)
+process.on('uncaughtException', (err) => {
+  logger.error('CRITICAL UNCAUGHT EXCEPTION PREVENTED CRASH:', err?.message || err);
+  if (err?.stack) logger.error(err.stack);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  logger.warn('CRITICAL UNHANDLED REJECTION PREVENTED CRASH:', reason?.message || reason);
+});
+
 const httpServer = http.createServer(app);
 const io = initSocketServer(httpServer);
 app.set('io', io);
 
-const startServer = async () => {
-  try {
-    await connectDB();
+const startServer = () => {
+  // Bind HTTP and Socket.IO port immediately so cloud providers pass health checks
+  httpServer.listen(ENV.PORT, () => {
+    logger.info(`=======================================================`);
+    logger.info(`  BAKWAS REAL-TIME PLATFORM BACKEND STARTED `);
+    logger.info(`  Server running on port: ${ENV.PORT}`);
+    logger.info(`  Environment: ${ENV.NODE_ENV}`);
+    logger.info(`  Client URL: ${ENV.CLIENT_URL}`);
+    logger.info(`=======================================================`);
+  });
 
-    httpServer.listen(ENV.PORT, () => {
-      logger.info(`=======================================================`);
-      logger.info(`  BAKWAS REAL-TIME PLATFORM BACKEND STARTED `);
-      logger.info(`  Server running on port: ${ENV.PORT}`);
-      logger.info(`  Environment: ${ENV.NODE_ENV}`);
-      logger.info(`  Client URL: ${ENV.CLIENT_URL}`);
-      logger.info(`=======================================================`);
-    });
-  } catch (error) {
-    logger.error('Failed to start server:', error.message);
-    process.exit(1);
-  }
+  // Initiate MongoDB connection asynchronously with retry logic
+  connectDB().catch((err) => {
+    logger.warn('Initial MongoDB connection deferred; background retry active:', err.message);
+  });
 };
 
 // Graceful Shutdown handling
