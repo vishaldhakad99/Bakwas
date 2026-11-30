@@ -3,6 +3,7 @@ import app from './app.js';
 import { ENV } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { initSocketServer } from './sockets/socketServer.js';
+import { initKeepAlive, stopKeepAlive } from './services/keepAlive.service.js';
 import { logger } from './utils/logger.js';
 
 // Global Process Exception & Rejection Handlers (prevents Node.js crash)
@@ -34,11 +35,15 @@ const startServer = () => {
   connectDB().catch((err) => {
     logger.warn('Initial MongoDB connection deferred; background retry active:', err.message);
   });
+
+  // Start automated keep-alive self-ping to prevent cloud sleep
+  initKeepAlive();
 };
 
 // Graceful Shutdown handling
 const handleGracefulShutdown = async (signal) => {
   logger.info(`${signal} received. Initiating graceful shutdown...`);
+  stopKeepAlive();
 
   httpServer.close(async () => {
     logger.info('HTTP & Socket.IO servers closed.');
