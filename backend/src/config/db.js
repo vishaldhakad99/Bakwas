@@ -3,9 +3,52 @@ import { ENV } from './env.js';
 import { logger } from '../utils/logger.js';
 
 let isConnected = false;
+let listenersRegistered = false;
+let reconnectTimer = null;
 
-export const connectDB = async (customUri = null) => {
-  if (isConnected && mongoose.connection.readyState === 1) {
+export const isDatabaseConnected = () => {
+  return mongoose.connection.readyState === 1;
+};
+
+const setupConnectionListeners = () => {
+  if (listenersRegistered) return;
+  listenersRegistered = true;
+
+  mongoose.connection.on('error', (err) => {
+    logger.error('MongoDB runtime connection error:', err.message);
+    isConnected = false;
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    logger.warn('MongoDB connection lost. Scheduling auto-reconnection in 3 seconds...');
+    isConnected = false;
+
+    if (!reconnectTimer) {
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null;
+        try {
+          logger.info('Attempting MongoDB auto-reconnect...');
+          await connectDB();
+        } catch (err) {
+          logger.warn('Auto-reconnect attempt failed, will retry on next event:', err.message);
+        }
+      }, 3000);
+    }
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    logger.info('MongoDB reconnected successfully.');
+    isConnected = true;
+  });
+
+  mongoose.connection.on('connected', () => {
+    isConnected = true;
+  });
+};
+
+export const connectDB = async (customUri = null, maxRetries = 5, retryDelay = 3000) => {
+  if (mongoose.connection.readyState === 1) {
+    isConnected = true;
     return mongoose.connection;
   }
 
@@ -13,50 +56,51 @@ export const connectDB = async (customUri = null) => {
 
   // Auto-detect template placeholders and fallback to local MongoDB
   if (uri && (uri.includes('<username>') || uri.includes('<password>') || uri.includes('cluster0.xxxxx'))) {
-    logger.warn('MONGODB_URI contains unconfigured template placeholders. Falling back to local MongoDB (mongodb://127.0.0.1:27017/bakwas).');
+    logger.warn('MONGODB_URI contains unconfigured template placeholders. Falling back to local MongoDB.');
     uri = 'mongodb://127.0.0.1:27017/bakwas';
   }
 
-  try {
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-      socketTimeoutMS: 45000,
-      maxPoolSize: 50,
-      minPoolSize: 5,
-    });
+  setupConnectionListeners();
 
-    isConnected = true;
-    logger.info(`MongoDB Connected successfully: ${conn.connection.host} / Database: ${conn.connection.name}`);
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      logger.info(`Connecting to MongoDB (Attempt ${attempt}/${maxRetries})...`);
+      const conn = await mongoose.connect(uri, {
+        serverSelectionTimeoutMS: 30000,
+        connectTimeoutMS: 30000,
+        socketTimeoutMS: 45000,
+        maxPoolSize: 50,
+        minPoolSize: 2,
+        heartbeatFrequencyMS: 10000,
+      });
 
-    mongoose.connection.on('error', (err) => {
-      logger.error('MongoDB runtime connection error:', err);
-      isConnected = false;
-    });
-
-    mongoose.connection.on('disconnected', () => {
-      logger.warn('MongoDB disconnected. Attempting reconnection...');
-      isConnected = false;
-    });
-
-    mongoose.connection.on('reconnected', () => {
-      logger.info('MongoDB reconnected successfully.');
       isConnected = true;
-    });
-
-    return conn;
-  } catch (error) {
-    logger.error(`MongoDB Connection Failure: ${error.message}`);
-    // In production, exit or retry. Do not exit in test mode.
-    if (ENV.NODE_ENV === 'production') {
-      logger.error('Critical database connection failure in production. Exiting process.');
-      process.exit(1);
+      logger.info(`MongoDB Connected successfully: ${conn.connection.host} / Database: ${conn.connection.name}`);
+      return conn;
+    } catch (error) {
+      logger.warn(`MongoDB Connection Attempt ${attempt} failed: ${error.message}`);
+      if (attempt < maxRetries) {
+        logger.info(`Retrying MongoDB connection in ${retryDelay / 1000}s...`);
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      } else {
+        logger.error(`MongoDB could not connect after ${maxRetries} attempts. Server will keep running and retry in background.`);
+        // Schedule ongoing background retry so server never exits
+        if (!reconnectTimer) {
+          reconnectTimer = setTimeout(() => connectDB(customUri, maxRetries, retryDelay), 10000);
+        }
+      }
     }
-    throw error;
   }
+
+  return mongoose.connection;
 };
 
 export const disconnectDB = async () => {
-  if (isConnected) {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
     isConnected = false;
     logger.info('MongoDB disconnected cleanly.');

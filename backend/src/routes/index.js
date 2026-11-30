@@ -8,15 +8,18 @@ import callRoutes from './call.routes.js';
 import notificationRoutes from './notification.routes.js';
 import mediaRoutes from './media.routes.js';
 import { getE2EEStatus } from '../services/encryption.service.js';
+import { isDatabaseConnected } from '../config/db.js';
 
 const router = Router();
 
 // Health Check Endpoint for Cloud Hosting (Render, Railway, Kubernetes)
 router.get('/health', (req, res) => {
+  const dbConnected = isDatabaseConnected();
   res.status(200).json({
     status: 'healthy',
     timestamp: new Date().toISOString(),
     service: 'BAKWAS Messaging Backend',
+    database: dbConnected ? 'connected' : 'connecting',
     uptime: process.uptime(),
     encryption: getE2EEStatus()
   });
