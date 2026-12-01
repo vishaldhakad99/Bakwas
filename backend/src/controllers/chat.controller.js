@@ -7,7 +7,47 @@ import { GroupMember } from '../models/GroupMember.js';
 import { BlockedUser } from '../models/BlockedUser.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
+import { escapeRegex } from '../utils/phone.js';
 import { sendPushToUser } from '../services/notification.service.js';
+
+/**
+ * Verifies that a message exists and the requesting user belongs to its conversation.
+ */
+const verifyMessageAccess = async (messageId, userId) => {
+  if (!mongoose.Types.ObjectId.isValid(messageId)) {
+    throw new ApiError(400, 'Invalid message ID');
+  }
+
+  const message = await Message.findById(messageId);
+  if (!message) {
+    throw new ApiError(404, 'Message not found');
+  }
+
+  const conversation = await Conversation.findOne({
+    _id: message.conversationId,
+    participants: userId
+  }).select('_id participants');
+
+  if (!conversation) {
+    throw new ApiError(403, 'Access denied for this conversation');
+  }
+
+  return { message, conversation };
+};
+
+/**
+ * Emits a real-time socket event to the active conversation room and all participant rooms.
+ */
+const emitToConversation = (req, conversation, event, payload) => {
+  const io = req.app.get('io');
+  if (!io || !conversation) return;
+
+  const targetRooms = [
+    `conv_${conversation._id.toString()}`,
+    ...conversation.participants.map((p) => `user_${p.toString()}`)
+  ];
+  io.to(targetRooms).emit(event, payload);
+};
 
 export const getConversations = async (req, res, next) => {
   try {
@@ -258,6 +298,22 @@ export const sendMessage = async (req, res, next) => {
       throw new ApiError(404, 'Conversation not found or access denied');
     }
 
+    // Block enforcement for direct conversations
+    if (conversation.type === 'direct') {
+      const peerId = conversation.participants.find((p) => p.toString() !== userId.toString());
+      if (peerId) {
+        const isBlocked = await BlockedUser.exists({
+          $or: [
+            { blockerId: userId, blockedUserId: peerId },
+            { blockerId: peerId, blockedUserId: userId }
+          ]
+        });
+        if (isBlocked) {
+          throw new ApiError(403, 'Communication is blocked between these users');
+        }
+      }
+    }
+
     // Group permission checks
     if (conversation.type === 'group' && conversation.group) {
       const group = await Group.findById(conversation.group);
@@ -328,6 +384,8 @@ export const sendMessage = async (req, res, next) => {
       }).catch(() => {});
     }
 
+    emitToConversation(req, conversation, 'message:receive', { message: populatedMessage });
+
     return res.status(201).json(new ApiResponse(201, populatedMessage));
   } catch (error) {
     next(error);
@@ -340,9 +398,14 @@ export const editMessage = async (req, res, next) => {
     const { newContent } = req.body;
     const userId = req.user._id;
 
-    const message = await Message.findOne({ _id: messageId, sender: userId });
-    if (!message) {
-      throw new ApiError(404, 'Message not found or you are not the sender');
+    if (!newContent || !newContent.trim()) {
+      throw new ApiError(400, 'Edited message content cannot be empty');
+    }
+
+    const { message, conversation } = await verifyMessageAccess(messageId, userId);
+
+    if (message.sender.toString() !== userId.toString()) {
+      throw new ApiError(403, 'Only the sender can edit this message');
     }
 
     if (message.deletedForEveryone) {
@@ -355,10 +418,17 @@ export const editMessage = async (req, res, next) => {
       throw new ApiError(400, 'Messages can only be edited within 15 minutes of sending');
     }
 
-    message.content = newContent;
+    message.content = newContent.trim();
     message.isEdited = true;
     message.editedAt = new Date();
     await message.save();
+
+    emitToConversation(req, conversation, 'message:edited', {
+      messageId: message._id,
+      conversationId: message.conversationId,
+      content: message.content,
+      editedAt: message.editedAt
+    });
 
     return res.status(200).json(new ApiResponse(200, message, 'Message edited successfully'));
   } catch (error) {
@@ -372,10 +442,7 @@ export const deleteMessage = async (req, res, next) => {
     const { type } = req.query; // 'me' | 'everyone'
     const userId = req.user._id;
 
-    const message = await Message.findById(messageId);
-    if (!message) {
-      throw new ApiError(404, 'Message not found');
-    }
+    const { message, conversation } = await verifyMessageAccess(messageId, userId);
 
     if (type === 'everyone') {
       if (message.sender.toString() !== userId.toString()) {
@@ -386,9 +453,15 @@ export const deleteMessage = async (req, res, next) => {
       message.content = 'This message was deleted';
       message.media = { url: '', fileName: '', fileSize: 0 };
       await message.save();
+
+      emitToConversation(req, conversation, 'message:deleted', {
+        messageId: message._id,
+        conversationId: message.conversationId,
+        deletedForEveryone: true
+      });
     } else {
       // Delete for me
-      if (!message.deletedForUsers.includes(userId)) {
+      if (!message.deletedForUsers.some((id) => id.toString() === userId.toString())) {
         message.deletedForUsers.push(userId);
         await message.save();
       }
@@ -406,10 +479,7 @@ export const reactToMessage = async (req, res, next) => {
     const { emoji } = req.body;
     const userId = req.user._id;
 
-    const message = await Message.findById(messageId);
-    if (!message) {
-      throw new ApiError(404, 'Message not found');
-    }
+    const { message, conversation } = await verifyMessageAccess(messageId, userId);
 
     const existingReactionIndex = message.reactions.findIndex(
       (r) => r.user.toString() === userId.toString()
@@ -431,6 +501,11 @@ export const reactToMessage = async (req, res, next) => {
 
     await message.save();
 
+    emitToConversation(req, conversation, 'message:reaction_updated', {
+      messageId: message._id,
+      reactions: message.reactions
+    });
+
     return res.status(200).json(new ApiResponse(200, message.reactions));
   } catch (error) {
     next(error);
@@ -442,12 +517,9 @@ export const toggleStarMessage = async (req, res, next) => {
     const { messageId } = req.params;
     const userId = req.user._id;
 
-    const message = await Message.findById(messageId);
-    if (!message) {
-      throw new ApiError(404, 'Message not found');
-    }
+    const { message } = await verifyMessageAccess(messageId, userId);
 
-    const isStarred = message.starredBy.includes(userId);
+    const isStarred = message.starredBy.some((id) => id.toString() === userId.toString());
     if (isStarred) {
       message.starredBy = message.starredBy.filter((id) => id.toString() !== userId.toString());
     } else {
@@ -555,16 +627,27 @@ export const searchMessages = async (req, res, next) => {
       return res.status(200).json(new ApiResponse(200, []));
     }
 
+    const safePattern = escapeRegex(query.trim());
     const filter = {
-      content: { $regex: query.trim(), $options: 'i' },
+      content: { $regex: safePattern, $options: 'i' },
       deletedForEveryone: false,
       deletedForUsers: { $ne: userId }
     };
 
     if (conversationId) {
+      if (!mongoose.Types.ObjectId.isValid(conversationId)) {
+        throw new ApiError(400, 'Invalid conversation ID');
+      }
+      const isParticipant = await Conversation.exists({
+        _id: conversationId,
+        participants: userId
+      });
+      if (!isParticipant) {
+        throw new ApiError(403, 'Access denied for this conversation');
+      }
       filter.conversationId = conversationId;
     } else {
-      const userConvs = await Conversation.find({ participants: userId }).select('_id');
+      const userConvs = await Conversation.find({ participants: userId }).select('_id').lean();
       filter.conversationId = { $in: userConvs.map((c) => c._id) };
     }
 
@@ -572,7 +655,8 @@ export const searchMessages = async (req, res, next) => {
       .populate('sender', 'fullName username avatar')
       .populate('conversationId', 'type group participants')
       .sort({ createdAt: -1 })
-      .limit(30);
+      .limit(30)
+      .lean();
 
     return res.status(200).json(new ApiResponse(200, messages));
   } catch (error) {
