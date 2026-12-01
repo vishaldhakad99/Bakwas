@@ -6,13 +6,12 @@ import { createSessionAndTokens, rotateRefreshToken, revokeSession, revokeAllSes
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { logger } from '../utils/logger.js';
+import { normalizePhone } from '../utils/phone.js';
 
 export const requestOTP = async (req, res, next) => {
   try {
     const { countryCode, mobileNumber, purpose } = req.body;
-    const cleanMobile = mobileNumber.trim().replace(/\D/g, '').replace(/^0+/, '');
-    const cleanCountry = countryCode.trim().startsWith('+') ? countryCode.trim() : `+${countryCode.trim()}`;
-    const formattedPhone = `${cleanCountry}${cleanMobile}`;
+    const { formattedPhone } = normalizePhone(countryCode, mobileNumber);
     const clientIp = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
 
     // Check if purpose is register and user already exists
@@ -44,9 +43,7 @@ export const requestOTP = async (req, res, next) => {
 export const verifyAndAuthenticate = async (req, res, next) => {
   try {
     const { countryCode, mobileNumber, otp, deviceId, deviceInfo, fullName, username, purpose } = req.body;
-    const cleanMobile = mobileNumber.trim().replace(/\D/g, '').replace(/^0+/, '');
-    const cleanCountry = countryCode.trim().startsWith('+') ? countryCode.trim() : `+${countryCode.trim()}`;
-    const formattedPhone = `${cleanCountry}${cleanMobile}`;
+    const { cleanCountry, cleanMobile, formattedPhone } = normalizePhone(countryCode, mobileNumber);
 
     // Verify OTP code
     await verifyOTP(formattedPhone, otp, purpose);
@@ -195,7 +192,10 @@ export const logoutAllDevices = async (req, res, next) => {
 export const changePhoneNumber = async (req, res, next) => {
   try {
     const { newCountryCode, newMobileNumber, otp } = req.body;
-    const newFormattedPhone = `${newCountryCode.trim()}${newMobileNumber.trim()}`;
+    const { cleanCountry, cleanMobile, formattedPhone: newFormattedPhone } = normalizePhone(
+      newCountryCode,
+      newMobileNumber
+    );
 
     // Verify OTP sent to new phone number
     await verifyOTP(newFormattedPhone, otp, 'change_phone');
@@ -206,8 +206,8 @@ export const changePhoneNumber = async (req, res, next) => {
       throw new ApiError(400, 'This phone number is already registered to another account');
     }
 
-    req.user.countryCode = newCountryCode.trim();
-    req.user.mobileNumber = newMobileNumber.trim();
+    req.user.countryCode = cleanCountry;
+    req.user.mobileNumber = cleanMobile;
     req.user.formattedPhone = newFormattedPhone;
     await req.user.save();
 

@@ -5,6 +5,7 @@ import { RefreshToken } from '../models/RefreshToken.js';
 import { cloudinary, isCloudinaryConfigured } from '../config/storage.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
+import { escapeRegex } from '../utils/phone.js';
 
 export const getMe = async (req, res, next) => {
   try {
@@ -211,10 +212,11 @@ export const searchUsers = async (req, res, next) => {
     };
 
     if (cleanQuery.length > 0) {
+      const safePattern = escapeRegex(cleanQuery);
       filter.$or = [
-        { formattedPhone: { $regex: cleanQuery, $options: 'i' } },
-        { username: { $regex: cleanQuery, $options: 'i' } },
-        { fullName: { $regex: cleanQuery, $options: 'i' } }
+        { formattedPhone: { $regex: safePattern, $options: 'i' } },
+        { username: { $regex: safePattern, $options: 'i' } },
+        { fullName: { $regex: safePattern, $options: 'i' } }
       ];
     }
 

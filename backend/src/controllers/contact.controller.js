@@ -4,6 +4,7 @@ import { BlockedUser } from '../models/BlockedUser.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { logger } from '../utils/logger.js';
+import { parseRawPhone } from '../utils/phone.js';
 
 export const getContacts = async (req, res, next) => {
   try {
@@ -68,15 +69,7 @@ export const addContact = async (req, res, next) => {
       throw new ApiError(400, 'Contact name is required');
     }
 
-    let cleanDigits = rawNumber.trim().replace(/\D/g, '').replace(/^0+/, '');
-    let formattedPhone = '';
-
-    if (rawNumber.trim().startsWith('+')) {
-      formattedPhone = `+${cleanDigits}`;
-    } else {
-      const code = countryCode.trim().startsWith('+') ? countryCode.trim() : `+${countryCode.trim()}`;
-      formattedPhone = `${code}${cleanDigits}`;
-    }
+    const formattedPhone = parseRawPhone(rawNumber, countryCode);
 
     // Check if the target phone belongs to the user themselves
     const currentUser = await User.findById(userId);
