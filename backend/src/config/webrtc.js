@@ -37,7 +37,8 @@ export const getIceServers = async () => {
           method: 'POST',
           headers: {
             Authorization: `Basic ${auth}`
-          }
+          },
+          signal: AbortSignal.timeout(3000)
         }
       );
 

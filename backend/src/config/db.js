@@ -23,6 +23,10 @@ const setupConnectionListeners = () => {
     logger.warn('MongoDB connection lost. Scheduling auto-reconnection in 3 seconds...');
     isConnected = false;
 
+    if (process.env.NODE_ENV === 'test') {
+      return;
+    }
+
     if (!reconnectTimer) {
       reconnectTimer = setTimeout(async () => {
         reconnectTimer = null;
@@ -52,6 +56,10 @@ export const connectDB = async (customUri = null, maxRetries = 5, retryDelay = 3
     return mongoose.connection;
   }
 
+  const isTestEnv = process.env.NODE_ENV === 'test';
+  const effectiveRetries = isTestEnv ? 1 : maxRetries;
+  const serverTimeout = isTestEnv ? 3000 : 30000;
+
   let uri = customUri || ENV.MONGODB_URI;
 
   // Auto-detect template placeholders and fallback to local MongoDB
@@ -62,12 +70,12 @@ export const connectDB = async (customUri = null, maxRetries = 5, retryDelay = 3
 
   setupConnectionListeners();
 
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+  for (let attempt = 1; attempt <= effectiveRetries; attempt++) {
     try {
-      logger.info(`Connecting to MongoDB (Attempt ${attempt}/${maxRetries})...`);
+      logger.info(`Connecting to MongoDB (Attempt ${attempt}/${effectiveRetries})...`);
       const conn = await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 30000,
-        connectTimeoutMS: 30000,
+        serverSelectionTimeoutMS: serverTimeout,
+        connectTimeoutMS: serverTimeout,
         socketTimeoutMS: 45000,
         maxPoolSize: 50,
         minPoolSize: 2,
@@ -79,11 +87,14 @@ export const connectDB = async (customUri = null, maxRetries = 5, retryDelay = 3
       return conn;
     } catch (error) {
       logger.warn(`MongoDB Connection Attempt ${attempt} failed: ${error.message}`);
-      if (attempt < maxRetries) {
+      if (isTestEnv) {
+        throw error;
+      }
+      if (attempt < effectiveRetries) {
         logger.info(`Retrying MongoDB connection in ${retryDelay / 1000}s...`);
         await new Promise((resolve) => setTimeout(resolve, retryDelay));
       } else {
-        logger.error(`MongoDB could not connect after ${maxRetries} attempts. Server will keep running and retry in background.`);
+        logger.error(`MongoDB could not connect after ${effectiveRetries} attempts. Server will keep running and retry in background.`);
         // Schedule ongoing background retry so server never exits
         if (!reconnectTimer) {
           reconnectTimer = setTimeout(() => connectDB(customUri, maxRetries, retryDelay), 10000);
