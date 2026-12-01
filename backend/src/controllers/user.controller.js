@@ -2,7 +2,7 @@ import { User } from '../models/User.js';
 import { DeviceSession } from '../models/DeviceSession.js';
 import { BlockedUser } from '../models/BlockedUser.js';
 import { RefreshToken } from '../models/RefreshToken.js';
-import { cloudinary, isCloudinaryConfigured } from '../config/storage.js';
+import { persistUploadedFile } from '../services/mediaStorage.service.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { escapeRegex } from '../utils/phone.js';
@@ -56,28 +56,10 @@ export const updateAvatar = async (req, res, next) => {
     }
 
     const user = req.user;
-    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || req.protocol === 'https';
-    const protocol = isHttps ? 'https' : 'http';
-    const baseUrl = `${protocol}://${req.get('host')}`;
-    let avatarUrl = `${baseUrl}/uploads/${req.file.filename}`;
-    let publicId = req.file.filename;
-
-    if (isCloudinaryConfigured) {
-      try {
-        const uploadResult = await cloudinary.uploader.upload(req.file.path, {
-          folder: 'bakwas/avatars',
-          transformation: [{ width: 400, height: 400, crop: 'fill', gravity: 'face' }]
-        });
-        avatarUrl = uploadResult.secure_url;
-        publicId = uploadResult.public_id;
-        if (fs.existsSync(req.file.path)) {
-          fs.unlink(req.file.path, () => {});
-        }
-      } catch (cloudErr) {
-        avatarUrl = `${baseUrl}/uploads/${req.file.filename}`;
-        publicId = req.file.filename;
-      }
-    }
+    const { url: avatarUrl, publicId } = await persistUploadedFile(req.file, req, {
+      folder: 'bakwas/avatars',
+      transformation: [{ width: 400, height: 400, crop: 'fill', gravity: 'face' }]
+    });
 
     user.avatar = {
       url: avatarUrl,

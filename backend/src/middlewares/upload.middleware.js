@@ -28,9 +28,10 @@ const storage = multer.diskStorage({
     cb(null, uploadDir);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
+    const rawExt = path.extname(file.originalname || '');
+    const safeExt = rawExt.replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${uniqueSuffix}${ext}`);
+    cb(null, `${uniqueSuffix}${safeExt}`);
   }
 });
 
@@ -40,13 +41,13 @@ const allowedMimeTypes = [
   'image/png',
   'image/webp',
   'image/gif',
-  'image/svg+xml',
   // Audio
   'audio/mpeg',
   'audio/mp3',
   'audio/ogg',
   'audio/wav',
   'audio/webm',
+  'audio/mp4',
   // Video
   'video/mp4',
   'video/webm',
@@ -58,22 +59,31 @@ const allowedMimeTypes = [
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/zip',
-  'text/plain'
+  'application/x-zip-compressed',
+  'text/plain',
+  'text/csv'
 ];
 
+// Block active-content MIME types that can trigger stored XSS if opened directly
+const blockedMimeTypes = new Set([
+  'image/svg+xml',
+  'text/html',
+  'text/javascript',
+  'application/javascript',
+  'application/xhtml+xml'
+]);
+
 const fileFilter = (req, file, cb) => {
-  const mime = (file.mimetype || '').toLowerCase();
+  const mime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
+
+  if (blockedMimeTypes.has(mime)) {
+    return cb(new ApiError(400, `Unsafe file type rejected: ${file.mimetype}.`), false);
+  }
+
   const isAllowed =
     mime.startsWith('image/') ||
     mime.startsWith('audio/') ||
     mime.startsWith('video/') ||
-    mime.includes('pdf') ||
-    mime.includes('word') ||
-    mime.includes('document') ||
-    mime.includes('sheet') ||
-    mime.includes('excel') ||
-    mime.includes('zip') ||
-    mime.includes('text') ||
     allowedMimeTypes.includes(mime);
 
   if (isAllowed) {

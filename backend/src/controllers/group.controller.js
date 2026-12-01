@@ -4,7 +4,7 @@ import { Conversation } from '../models/Conversation.js';
 import { User } from '../models/User.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
-import { cloudinary, isCloudinaryConfigured } from '../config/storage.js';
+import { persistUploadedFile } from '../services/mediaStorage.service.js';
 
 export const createGroup = async (req, res, next) => {
   try {
@@ -174,20 +174,10 @@ export const updateGroupAvatar = async (req, res, next) => {
       throw new ApiError(403, 'Only admins can change group avatar');
     }
 
-    let avatarUrl = '';
-    let publicId = '';
-
-    if (isCloudinaryConfigured) {
-      const uploadResult = await cloudinary.uploader.upload(req.file.path, {
-        folder: 'bakwas/groups',
-        transformation: [{ width: 400, height: 400, crop: 'fill' }]
-      });
-      avatarUrl = uploadResult.secure_url;
-      publicId = uploadResult.public_id;
-    } else {
-      avatarUrl = `/uploads/${req.file.filename}`;
-      publicId = req.file.filename;
-    }
+    const { url: avatarUrl, publicId } = await persistUploadedFile(req.file, req, {
+      folder: 'bakwas/groups',
+      transformation: [{ width: 400, height: 400, crop: 'fill' }]
+    });
 
     group.avatar = { url: avatarUrl, publicId };
     await group.save();
