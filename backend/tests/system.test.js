@@ -7,6 +7,7 @@ import { getIceServers } from '../src/config/webrtc.js';
 import { getE2EEStatus } from '../src/services/encryption.service.js';
 import { hashToken, generateAccessToken, generateRefreshToken } from '../src/services/token.service.js';
 import { generateSecureOTP } from '../src/services/otp.service.js';
+import { normalizePhone, parseRawPhone, escapeRegex } from '../src/utils/phone.js';
 import {
   requestOtpSchema,
   verifyOtpSchema,
@@ -87,8 +88,8 @@ describe('BAKWAS Real-Time Messaging Platform - System Test Suite', () => {
   });
 
   describe('3. WebRTC & STUN/TURN Configuration', () => {
-    it('Should provide reliable Google STUN servers for NAT traversal', () => {
-      const iceServers = getIceServers();
+    it('Should provide reliable Google STUN servers for NAT traversal', async () => {
+      const iceServers = await getIceServers();
       expect(Array.isArray(iceServers)).toBe(true);
       expect(iceServers.length).toBeGreaterThanOrEqual(2);
       const urls = iceServers.map((s) => s.urls);
@@ -213,6 +214,62 @@ describe('BAKWAS Real-Time Messaging Platform - System Test Suite', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.message).toContain('Unsupported file type');
+      vi.restoreAllMocks();
+    });
+
+    it('Should reject active-content SVG and HTML files to prevent stored XSS', async () => {
+      const mockUser = {
+        _id: '507f1f77bcf86cd799439011',
+        formattedPhone: '+919876543210',
+        isDeleted: false
+      };
+      vi.spyOn(User, 'findById').mockResolvedValue(mockUser);
+      vi.spyOn(DeviceSession, 'findOne').mockResolvedValue({
+        userId: mockUser._id,
+        deviceId: 'test_dev',
+        isActive: true,
+        save: vi.fn()
+      });
+
+      const token = generateAccessToken(mockUser, 'test_dev');
+
+      const res = await request(app)
+        .post('/api/media/upload')
+        .set('Authorization', `Bearer ${token}`)
+        .attach('file', Buffer.from('<svg onload="alert(1)"></svg>'), {
+          filename: 'payload.svg',
+          contentType: 'image/svg+xml'
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toContain('Unsafe file type rejected');
+      vi.restoreAllMocks();
+    });
+  });
+
+  describe('7. Phone Normalization & Regex Escaping Utilities', () => {
+    it('Should strip leading zeroes and formatting chars during phone normalization', () => {
+      const result = normalizePhone('91', '09876-543 210');
+      expect(result.cleanCountry).toBe('+91');
+      expect(result.cleanMobile).toBe('9876543210');
+      expect(result.formattedPhone).toBe('+919876543210');
+    });
+
+    it('Should parse raw phone strings with or without country code prefix', () => {
+      expect(parseRawPhone('+1 (415) 555-0199')).toBe('+14155550199');
+      expect(parseRawPhone('09876543210', '+91')).toBe('+919876543210');
+    });
+
+    it('Should safely escape regex metacharacters for MongoDB queries', () => {
+      const escaped = escapeRegex('+91 (test).*?[a]');
+      expect(() => new RegExp(escaped, 'i')).not.toThrow();
+      expect(new RegExp(escaped, 'i').test('+91 (test).*?[a]')).toBe(true);
+    });
+
+    it('GET /health root endpoint should respond 200 OK', async () => {
+      const res = await request(app).get('/health');
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('healthy');
     });
   });
 });
