@@ -21,12 +21,17 @@ export const socketAuth = async (socket, next) => {
       return next(new Error('User account not found or deactivated'));
     }
 
+    const privacy = user.privacySettings || {};
+    const hidePresence =
+      privacy.online === 'same_as_last_seen' && privacy.lastSeen === 'nobody';
+
     socket.user = {
       _id: user._id.toString(),
       fullName: user.fullName,
       username: user.username,
       formattedPhone: user.formattedPhone,
-      avatar: user.avatar
+      avatar: user.avatar,
+      hidePresence
     };
     socket.deviceId = decoded.deviceId || socket.handshake.auth?.deviceId;
 

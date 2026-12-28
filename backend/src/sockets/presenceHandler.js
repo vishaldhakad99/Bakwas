@@ -5,9 +5,17 @@ import { logger } from '../utils/logger.js';
 
 // Global map: userId -> Set of socketIds
 export const onlineUsers = new Map();
+// Track users who hid their online visibility via privacy settings
+const hiddenPresenceUsers = new Set();
 
 export const registerPresenceHandlers = (io, socket) => {
   const userId = socket.user._id;
+
+  if (socket.user.hidePresence) {
+    hiddenPresenceUsers.add(userId);
+  } else {
+    hiddenPresenceUsers.delete(userId);
+  }
 
   // Add socket to user's set of active sockets
   if (!onlineUsers.has(userId)) {
@@ -24,12 +32,13 @@ export const registerPresenceHandlers = (io, socket) => {
       logger.error('Failed to update user isOnline true:', err.message)
     );
 
-    // Broadcast presence update
-    io.emit('user:presence', {
-      userId,
-      isOnline: true,
-      lastSeen: new Date()
-    });
+    if (!socket.user.hidePresence) {
+      io.emit('user:presence', {
+        userId,
+        isOnline: true,
+        lastSeen: new Date()
+      });
+    }
 
     // Mark pending offline messages as delivered (Double Grey Ticks)
     (async () => {
@@ -71,12 +80,17 @@ export const registerPresenceHandlers = (io, socket) => {
     })();
   }
 
-  // Handle client query for online status of users
+  // Handle client query for online status of users (capped at 100 IDs per request)
   socket.on('presence:check', (userIds, callback) => {
     if (typeof callback === 'function' && Array.isArray(userIds)) {
       const result = {};
-      userIds.forEach((id) => {
-        result[id] = onlineUsers.has(id) && onlineUsers.get(id).size > 0;
+      userIds.slice(0, 100).forEach((id) => {
+        if (typeof id === 'string') {
+          result[id] =
+            !hiddenPresenceUsers.has(id) &&
+            onlineUsers.has(id) &&
+            onlineUsers.get(id).size > 0;
+        }
       });
       callback(result);
     }
@@ -95,11 +109,14 @@ export const registerPresenceHandlers = (io, socket) => {
           logger.error('Failed to update user isOnline false:', err.message)
         );
 
-        io.emit('user:presence', {
-          userId,
-          isOnline: false,
-          lastSeen
-        });
+        if (!hiddenPresenceUsers.has(userId)) {
+          io.emit('user:presence', {
+            userId,
+            isOnline: false,
+            lastSeen
+          });
+        }
+        hiddenPresenceUsers.delete(userId);
       }
     }
   });
