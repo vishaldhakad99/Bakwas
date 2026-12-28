@@ -4,19 +4,23 @@ import { Avatar } from '../common/Avatar';
 import { useCallStore } from '../../store/useCallStore';
 
 export const IncomingCallModal = () => {
+  
   const { callState, callType, peer, acceptIncomingCall, rejectIncomingCall } = useCallStore();
 
   if (callState !== 'incoming' || !peer) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+      
       <div className="w-full max-w-sm bg-bakwas-panel border border-slate-700/80 rounded-3xl p-8 text-center shadow-2xl relative overflow-hidden">
         {/* Pulsing ring animation */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          
           <div className="w-64 h-64 rounded-full bg-bakwas-500/10 ring-pulse" />
         </div>
 
         <div className="relative z-10 flex flex-col items-center">
+          
           <Avatar src={peer.avatar?.url} name={peer.fullName} size="xl" className="mb-4 shadow-xl" />
 
           <h3 className="text-xl font-bold text-white mb-1">{peer.fullName}</h3>
