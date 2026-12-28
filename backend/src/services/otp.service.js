@@ -40,7 +40,7 @@ export const sendSMS = async (formattedPhone, otp) => {
       const data = await response.json();
       if (data.return === true || (data.message && String(data.message).toLowerCase().includes('success'))) {
         logger.info(`[Fast2SMS] Real cellular OTP dispatched to ${mobile10}. Request ID: ${data.request_id || 'OK'}`);
-        return { success: true, provider: 'fast2sms', isRealSms: true, requestId: data.request_id, devOtp: otp };
+        return { success: true, provider: 'fast2sms', isRealSms: true, requestId: data.request_id };
       } else {
         logger.warn(`[Fast2SMS] Delivery response: ${JSON.stringify(data)}`);
       }
@@ -58,7 +58,7 @@ export const sendSMS = async (formattedPhone, otp) => {
   if (is2FactorActive) {
     try {
       const url = `https://2factor.in/v1/API/V1/${ENV.TWO_FACTOR_API_KEY.trim()}/SMS/${mobile10}/${otp}/BAKWAS`;
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
       const data = await response.json();
       if (data.Status === 'Success') {
         logger.info(`[2Factor] Real cellular OTP dispatched to ${mobile10}`);
@@ -93,7 +93,8 @@ export const sendSMS = async (formattedPhone, otp) => {
           'Authorization': `Basic ${auth}`,
           'Content-Type': 'application/x-www-form-urlencoded'
         },
-        body: params
+        body: params,
+        signal: AbortSignal.timeout(4000)
       });
 
       const data = await response.json();
@@ -116,7 +117,7 @@ export const sendSMS = async (formattedPhone, otp) => {
   if (isMsg91Active) {
     try {
       const url = `https://control.msg91.com/api/v5/otp?template_id=${ENV.MSG91_TEMPLATE_ID}&mobile=${formattedPhone.replace('+', '')}&authkey=${ENV.MSG91_AUTH_KEY}&otp=${otp}`;
-      const response = await fetch(url, { method: 'POST' });
+      const response = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(4000) });
       const data = await response.json();
       if (data.type !== 'error') {
         logger.info(`[MSG91] Real cellular OTP dispatched to ${formattedPhone}`);
@@ -167,12 +168,14 @@ export const createAndSendOTP = async (formattedPhone, purpose = 'login', ip = '
   });
 
   const sendResult = await sendSMS(formattedPhone, otp);
+  const exposeDevOtp = !sendResult.isRealSms || ENV.NODE_ENV !== 'production';
+
   return {
     success: true,
     expiresAt,
     provider: sendResult.provider,
     isRealSms: sendResult.isRealSms,
-    devOtp: sendResult.devOtp || otp
+    ...(exposeDevOtp ? { devOtp: sendResult.devOtp || otp } : {})
   };
 };
 
