@@ -1,9 +1,10 @@
 import { Call } from '../models/Call.js';
-import { Conversation } from '../models/Conversation.js';
 import { Message } from '../models/Message.js';
 import { User } from '../models/User.js';
+import { BlockedUser } from '../models/BlockedUser.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
+import { assertObjectId } from '../utils/objectId.js';
 
 export const getCallHistory = async (req, res, next) => {
   try {
@@ -15,24 +16,27 @@ export const getCallHistory = async (req, res, next) => {
       .populate('caller', 'fullName username formattedPhone avatar')
       .populate('receiver', 'fullName username formattedPhone avatar')
       .sort({ createdAt: -1 })
-      .limit(50);
+      .limit(50)
+      .lean();
 
-    const formattedCalls = calls.map((c) => {
-      const isCaller = c.caller._id.toString() === userId.toString();
-      const peer = isCaller ? c.receiver : c.caller;
-      return {
-        _id: c._id,
-        callType: c.callType,
-        status: c.status,
-        startedAt: c.startedAt,
-        acceptedAt: c.acceptedAt,
-        endedAt: c.endedAt,
-        durationSeconds: c.durationSeconds,
-        endReason: c.endReason,
-        isOutgoing: isCaller,
-        peer
-      };
-    });
+    const formattedCalls = calls
+      .filter((c) => c.caller && c.receiver)
+      .map((c) => {
+        const isCaller = c.caller._id.toString() === userId.toString();
+        const peer = isCaller ? c.receiver : c.caller;
+        return {
+          _id: c._id,
+          callType: c.callType,
+          status: c.status,
+          startedAt: c.startedAt,
+          acceptedAt: c.acceptedAt,
+          endedAt: c.endedAt,
+          durationSeconds: c.durationSeconds,
+          endReason: c.endReason,
+          isOutgoing: isCaller,
+          peer
+        };
+      });
 
     return res.status(200).json(new ApiResponse(200, formattedCalls));
   } catch (error) {
@@ -42,27 +46,45 @@ export const getCallHistory = async (req, res, next) => {
 
 export const initiateCall = async (req, res, next) => {
   try {
-    const { receiverId, callType, conversationId } = req.body;
+    const { receiverId, callType = 'voice', conversationId } = req.body;
     const callerId = req.user._id;
 
-    if (!receiverId) throw new ApiError(400, 'Receiver ID required');
-    if (receiverId === callerId.toString()) throw new ApiError(400, 'Cannot call yourself');
+    assertObjectId(receiverId, 'receiver ID');
+    if (conversationId) {
+      assertObjectId(conversationId, 'conversation ID');
+    }
+    if (receiverId.toString() === callerId.toString()) {
+      throw new ApiError(400, 'Cannot call yourself');
+    }
 
-    const receiver = await User.findById(receiverId);
-    if (!receiver) throw new ApiError(404, 'Receiver user not found');
+    const receiver = await User.findById(receiverId).select('_id isDeleted').lean();
+    if (!receiver || receiver.isDeleted) {
+      throw new ApiError(404, 'Receiver user not found');
+    }
+
+    const isBlocked = await BlockedUser.exists({
+      $or: [
+        { blockerId: callerId, blockedUserId: receiverId },
+        { blockerId: receiverId, blockedUserId: callerId }
+      ]
+    });
+    if (isBlocked) {
+      throw new ApiError(403, 'Cannot initiate call because communication is blocked');
+    }
 
     const call = await Call.create({
       caller: callerId,
       receiver: receiverId,
       conversationId: conversationId || null,
-      callType: callType || 'voice',
+      callType,
       status: 'initiated',
       startedAt: new Date()
     });
 
     const populatedCall = await Call.findById(call._id)
       .populate('caller', 'fullName username formattedPhone avatar')
-      .populate('receiver', 'fullName username formattedPhone avatar');
+      .populate('receiver', 'fullName username formattedPhone avatar')
+      .lean();
 
     return res.status(201).json(new ApiResponse(201, populatedCall));
   } catch (error) {
@@ -75,6 +97,8 @@ export const updateCallStatus = async (req, res, next) => {
     const { callId } = req.params;
     const { status, endReason } = req.body;
     const userId = req.user._id;
+
+    assertObjectId(callId, 'call ID');
 
     const call = await Call.findById(callId);
     if (!call) throw new ApiError(404, 'Call record not found');
