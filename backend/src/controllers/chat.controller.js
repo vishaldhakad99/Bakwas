@@ -8,15 +8,14 @@ import { BlockedUser } from '../models/BlockedUser.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { escapeRegex } from '../utils/phone.js';
+import { assertObjectId } from '../utils/objectId.js';
 import { sendPushToUser } from '../services/notification.service.js';
 
 /**
  * Verifies that a message exists and the requesting user belongs to its conversation.
  */
 const verifyMessageAccess = async (messageId, userId) => {
-  if (!mongoose.Types.ObjectId.isValid(messageId)) {
-    throw new ApiError(400, 'Invalid message ID');
-  }
+  assertObjectId(messageId, 'message ID');
 
   const message = await Message.findById(messageId);
   if (!message) {
@@ -80,7 +79,10 @@ export const getConversations = async (req, res, next) => {
           if (otherParticipant.privacySettings?.avatar === 'nobody') {
             otherParticipant.avatar = { url: '', publicId: '' };
           }
-          if (otherParticipant.privacySettings?.online === 'nobody') {
+          if (
+            otherParticipant.privacySettings?.online === 'same_as_last_seen' &&
+            otherParticipant.privacySettings?.lastSeen === 'nobody'
+          ) {
             otherParticipant.isOnline = false;
           }
         }
@@ -100,9 +102,7 @@ export const getOrCreateConversation = async (req, res, next) => {
     const { recipientId } = req.body;
     const userId = req.user._id;
 
-    if (!recipientId) {
-      throw new ApiError(400, 'Recipient ID is required');
-    }
+    assertObjectId(recipientId, 'recipient ID');
 
     if (recipientId === userId.toString()) {
       throw new ApiError(400, 'Cannot create a conversation with yourself');
@@ -152,6 +152,8 @@ export const getMessages = async (req, res, next) => {
     const { conversationId } = req.params;
     const { limit = 50, before } = req.query;
     const userId = req.user._id;
+
+    assertObjectId(conversationId, 'conversation ID');
 
     const conversation = await Conversation.findOne({
       _id: conversationId,
@@ -635,9 +637,7 @@ export const searchMessages = async (req, res, next) => {
     };
 
     if (conversationId) {
-      if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-        throw new ApiError(400, 'Invalid conversation ID');
-      }
+      assertObjectId(conversationId, 'conversation ID');
       const isParticipant = await Conversation.exists({
         _id: conversationId,
         participants: userId

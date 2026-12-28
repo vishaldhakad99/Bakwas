@@ -159,10 +159,14 @@ export const revokeSessionById = async (req, res, next) => {
       { revoked: true, revokedAt: new Date() }
     );
 
-    await DeviceSession.findOneAndUpdate(
+    const session = await DeviceSession.findOneAndUpdate(
       { userId, deviceId },
       { isActive: false, revokedAt: new Date() }
     );
+
+    if (!session) {
+      throw new ApiError(404, 'Device session not found');
+    }
 
     return res.status(200).json(
       new ApiResponse(200, null, 'Device session revoked successfully')

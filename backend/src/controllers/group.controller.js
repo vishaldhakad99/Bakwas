@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import { Group } from '../models/Group.js';
 import { GroupMember } from '../models/GroupMember.js';
 import { Conversation } from '../models/Conversation.js';
@@ -6,19 +5,14 @@ import { User } from '../models/User.js';
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { persistUploadedFile } from '../services/mediaStorage.service.js';
-
-const validateObjectId = (id, label = 'ID') => {
-  if (!mongoose.Types.ObjectId.isValid(id)) {
-    throw new ApiError(400, `Invalid ${label}`);
-  }
-};
+import { assertObjectId, filterValidObjectIds } from '../utils/objectId.js';
 
 export const createGroup = async (req, res, next) => {
   try {
     const { name, description, participantIds } = req.body;
     const userId = req.user._id;
 
-    const validOtherIds = participantIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const validOtherIds = filterValidObjectIds(participantIds);
     const existingUsers = await User.find({
       _id: { $in: validOtherIds },
       isDeleted: false
@@ -72,7 +66,7 @@ export const addGroupMembers = async (req, res, next) => {
     const { userIds } = req.body;
     const userId = req.user._id;
 
-    validateObjectId(groupId, 'group ID');
+    assertObjectId(groupId, 'group ID');
     if (!Array.isArray(userIds) || userIds.length === 0) {
       throw new ApiError(400, 'Please provide at least one user ID to add');
     }
@@ -88,7 +82,7 @@ export const addGroupMembers = async (req, res, next) => {
     const conversation = await Conversation.findOne({ group: groupId });
     if (!conversation) throw new ApiError(404, 'Group conversation not found');
 
-    const validCandidateIds = userIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const validCandidateIds = filterValidObjectIds(userIds);
     const validUsers = await User.find({
       _id: { $in: validCandidateIds },
       isDeleted: false
@@ -128,8 +122,8 @@ export const removeGroupMember = async (req, res, next) => {
     const { groupId, memberId } = req.params;
     const userId = req.user._id;
 
-    validateObjectId(groupId, 'group ID');
-    validateObjectId(memberId, 'member ID');
+    assertObjectId(groupId, 'group ID');
+    assertObjectId(memberId, 'member ID');
 
     const group = await Group.findById(groupId);
     if (!group) throw new ApiError(404, 'Group not found');
@@ -182,7 +176,7 @@ export const updateGroup = async (req, res, next) => {
     const { name, description, settings } = req.body;
     const userId = req.user._id;
 
-    validateObjectId(groupId, 'group ID');
+    assertObjectId(groupId, 'group ID');
 
     const group = await Group.findById(groupId);
     if (!group) throw new ApiError(404, 'Group not found');
@@ -216,7 +210,7 @@ export const updateGroupAvatar = async (req, res, next) => {
     const { groupId } = req.params;
     const userId = req.user._id;
 
-    validateObjectId(groupId, 'group ID');
+    assertObjectId(groupId, 'group ID');
     if (!req.file) throw new ApiError(400, 'Image file required');
 
     const group = await Group.findById(groupId);
@@ -249,7 +243,7 @@ export const updateGroupAvatar = async (req, res, next) => {
 export const getGroupMembers = async (req, res, next) => {
   try {
     const { groupId } = req.params;
-    validateObjectId(groupId, 'group ID');
+    assertObjectId(groupId, 'group ID');
 
     const isMember = await GroupMember.exists({ groupId, userId: req.user._id });
     if (!isMember) {
