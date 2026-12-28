@@ -1,24 +1,39 @@
+import mongoose from 'mongoose';
 import { Message } from '../models/Message.js';
 import { Conversation } from '../models/Conversation.js';
+import { Group } from '../models/Group.js';
+import { BlockedUser } from '../models/BlockedUser.js';
 import { onlineUsers } from './presenceHandler.js';
 import { sendPushToUser } from '../services/notification.service.js';
+import { isValidObjectId } from '../utils/objectId.js';
 import { logger } from '../utils/logger.js';
 
 export const registerChatHandlers = (io, socket) => {
   const userId = socket.user._id;
 
-  // Join a conversation room
-  socket.on('conversation:join', (conversationId) => {
-    socket.join(`conv_${conversationId}`);
+  // Join a conversation room only after verifying participant membership
+  socket.on('conversation:join', async (conversationId) => {
+    try {
+      if (!isValidObjectId(conversationId)) return;
+      const isMember = await Conversation.exists({ _id: conversationId, participants: userId });
+      if (isMember) {
+        socket.join(`conv_${conversationId}`);
+      }
+    } catch (err) {
+      logger.warn('Socket conversation:join check failed:', err.message);
+    }
   });
 
   // Leave a conversation room
   socket.on('conversation:leave', (conversationId) => {
-    socket.leave(`conv_${conversationId}`);
+    if (conversationId) {
+      socket.leave(`conv_${conversationId}`);
+    }
   });
 
-  // Typing indicators
-  socket.on('typing:start', ({ conversationId }) => {
+  // Typing indicators (scoped to joined rooms)
+  socket.on('typing:start', ({ conversationId } = {}) => {
+    if (!conversationId || !socket.rooms.has(`conv_${conversationId}`)) return;
     socket.to(`conv_${conversationId}`).emit('typing:status', {
       conversationId,
       userId,
@@ -27,7 +42,8 @@ export const registerChatHandlers = (io, socket) => {
     });
   });
 
-  socket.on('typing:stop', ({ conversationId }) => {
+  socket.on('typing:stop', ({ conversationId } = {}) => {
+    if (!conversationId || !socket.rooms.has(`conv_${conversationId}`)) return;
     socket.to(`conv_${conversationId}`).emit('typing:status', {
       conversationId,
       userId,
@@ -38,7 +54,12 @@ export const registerChatHandlers = (io, socket) => {
   // Real-time message dispatch
   socket.on('message:send', async (data, callback) => {
     try {
-      const { conversationId, content, messageType = 'text', media, replyToId, tempId } = data;
+      const { conversationId, content, messageType = 'text', media, replyToId, tempId } = data || {};
+
+      if (!isValidObjectId(conversationId)) {
+        if (typeof callback === 'function') callback({ error: 'Invalid conversation ID' });
+        return;
+      }
 
       const conversation = await Conversation.findOne({
         _id: conversationId,
@@ -48,6 +69,33 @@ export const registerChatHandlers = (io, socket) => {
       if (!conversation) {
         if (typeof callback === 'function') callback({ error: 'Conversation not found' });
         return;
+      }
+
+      if (conversation.type === 'direct') {
+        const peerId = conversation.participants.find((p) => p.toString() !== userId.toString());
+        if (peerId) {
+          const isBlocked = await BlockedUser.exists({
+            $or: [
+              { blockerId: userId, blockedUserId: peerId },
+              { blockerId: peerId, blockedUserId: userId }
+            ]
+          });
+          if (isBlocked) {
+            if (typeof callback === 'function') callback({ error: 'Communication is blocked between these users' });
+            return;
+          }
+        }
+      }
+
+      if (conversation.type === 'group' && conversation.group) {
+        const group = await Group.findById(conversation.group).select('admins settings').lean();
+        if (group?.settings?.onlyAdminsCanSend) {
+          const isAdmin = group.admins.some((aId) => aId.toString() === userId.toString());
+          if (!isAdmin) {
+            if (typeof callback === 'function') callback({ error: 'Only admins can send messages in this group' });
+            return;
+          }
+        }
       }
 
       const otherParticipants = conversation.participants.filter(
@@ -144,13 +192,17 @@ export const registerChatHandlers = (io, socket) => {
   });
 
   // Mark messages as delivered (Double Grey Ticks)
-  socket.on('message:delivered', async ({ messageId, conversationId, senderId }) => {
+  socket.on('message:delivered', async ({ messageId, conversationId, senderId } = {}) => {
     try {
+      if (!isValidObjectId(messageId) || !isValidObjectId(conversationId)) return;
+
       const userObjectId = new mongoose.Types.ObjectId(userId);
       await Message.updateOne(
         {
           _id: messageId,
-          status: 'sent'
+          conversationId,
+          status: 'sent',
+          'deliveryStatus.user': userObjectId
         },
         {
           $set: {
@@ -165,7 +217,7 @@ export const registerChatHandlers = (io, socket) => {
       );
 
       const targetRooms = [`conv_${conversationId}`];
-      if (senderId) {
+      if (isValidObjectId(senderId)) {
         targetRooms.push(`user_${senderId.toString()}`);
       }
 
@@ -181,39 +233,51 @@ export const registerChatHandlers = (io, socket) => {
   });
 
   // Mark messages as read (Double Blue Ticks)
-  socket.on('message:read', async ({ conversationId, messageIds }) => {
+  socket.on('message:read', async ({ conversationId, messageIds } = {}) => {
     try {
-      if (messageIds && messageIds.length > 0) {
-        const userObjectId = new mongoose.Types.ObjectId(userId);
-        await Message.updateMany(
-          {
-            _id: { $in: messageIds },
-            sender: { $ne: userObjectId }
-          },
-          {
-            $set: {
-              status: 'read',
-              'deliveryStatus.$[elem].status': 'read',
-              'deliveryStatus.$[elem].updatedAt': new Date()
+      if (!isValidObjectId(conversationId)) return;
+
+      const conversation = await Conversation.findOne({
+        _id: conversationId,
+        participants: userId
+      }).select('participants').lean();
+
+      if (!conversation) return;
+
+      if (Array.isArray(messageIds) && messageIds.length > 0) {
+        const validMessageIds = messageIds.filter((id) => isValidObjectId(id));
+        if (validMessageIds.length > 0) {
+          const userObjectId = new mongoose.Types.ObjectId(userId);
+          await Message.updateMany(
+            {
+              _id: { $in: validMessageIds },
+              conversationId,
+              sender: { $ne: userObjectId }
+            },
+            {
+              $set: {
+                status: 'read',
+                'deliveryStatus.$[elem].status': 'read',
+                'deliveryStatus.$[elem].updatedAt': new Date()
+              }
+            },
+            {
+              arrayFilters: [{ 'elem.user': userObjectId }]
             }
-          },
-          {
-            arrayFilters: [{ 'elem.user': userObjectId }]
-          }
-        );
+          );
 
-        const conversation = await Conversation.findById(conversationId).select('participants').lean();
-        const targetRooms = [`conv_${conversationId}`];
-        if (conversation) {
-          conversation.participants.forEach((p) => targetRooms.push(`user_${p.toString()}`));
+          const targetRooms = [
+            `conv_${conversationId}`,
+            ...conversation.participants.map((p) => `user_${p.toString()}`)
+          ];
+
+          io.to(targetRooms).emit('message:read_receipt', {
+            conversationId,
+            readBy: userId,
+            messageIds: validMessageIds,
+            readAt: new Date()
+          });
         }
-
-        io.to(targetRooms).emit('message:read_receipt', {
-          conversationId,
-          readBy: userId,
-          messageIds,
-          readAt: new Date()
-        });
       }
 
       // Reset unread count for user
@@ -227,10 +291,22 @@ export const registerChatHandlers = (io, socket) => {
   });
 
   // Message reaction
-  socket.on('message:react', async ({ messageId, conversationId, emoji }) => {
+  socket.on('message:react', async ({ messageId, conversationId, emoji } = {}) => {
     try {
+      if (!isValidObjectId(messageId)) return;
+      if (emoji && (typeof emoji !== 'string' || emoji.length > 16)) return;
+
       const message = await Message.findById(messageId);
       if (!message) return;
+
+      const convId = message.conversationId.toString();
+      if (conversationId && convId !== conversationId.toString()) return;
+
+      const conversation = await Conversation.findOne({
+        _id: convId,
+        participants: userId
+      }).select('participants').lean();
+      if (!conversation) return;
 
       const existingIndex = message.reactions.findIndex((r) => r.user.toString() === userId.toString());
       if (!emoji) {
@@ -238,13 +314,19 @@ export const registerChatHandlers = (io, socket) => {
       } else {
         if (existingIndex !== -1) {
           message.reactions[existingIndex].emoji = emoji;
+          message.reactions[existingIndex].createdAt = new Date();
         } else {
           message.reactions.push({ user: userId, emoji, createdAt: new Date() });
         }
       }
       await message.save();
 
-      io.to(`conv_${conversationId}`).emit('message:reaction_updated', {
+      const targetRooms = [
+        `conv_${convId}`,
+        ...conversation.participants.map((p) => `user_${p.toString()}`)
+      ];
+
+      io.to(targetRooms).emit('message:reaction_updated', {
         messageId,
         reactions: message.reactions
       });
