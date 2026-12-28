@@ -41,6 +41,7 @@ export const IncomingCallModal = () => {
                 title="Decline"
               >
                 <PhoneOff className="w-6 h-6" />
+                
               </button>
               <span className="text-xs text-slate-400 font-medium">Decline</span>
             </div>
@@ -48,13 +49,16 @@ export const IncomingCallModal = () => {
             {/* Accept */}
             <div className="flex flex-col items-center gap-1.5">
               <button
+                
                 onClick={acceptIncomingCall}
+                
                 className="w-14 h-14 rounded-full bg-emerald-500 hover:bg-emerald-600 text-slate-950 flex items-center justify-center shadow-lg shadow-emerald-500/30 active:scale-95 transition-transform animate-bounce"
                 title="Accept"
               >
                 {callType === 'video' ? <Video className="w-6 h-6 fill-current" /> : <Phone className="w-6 h-6 fill-current" />}
               </button>
               <span className="text-xs text-emerald-400 font-medium">Accept</span>
+              
             </div>
           </div>
         </div>
