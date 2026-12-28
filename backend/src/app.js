@@ -18,9 +18,22 @@ const app = express();
 // Trust reverse proxies (Render / Cloudflare) to ensure correct req.protocol (HTTPS)
 app.set('trust proxy', 1);
 
-// Security Middlewares
+// Security Middlewares (CSP permits Cloudinary media, blobs, and WSS sockets)
 app.use(helmet({
-  crossOriginResourcePolicy: { policy: 'cross-origin' }
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      connectSrc: ["'self'", 'https:', 'wss:', 'ws:'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
+      fontSrc: ["'self'", 'https:', 'data:'],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'self'"]
+    }
+  }
 }));
 
 // CORS Configuration - Permissive for all client platforms, PWAs & Vercel/Render deployments
