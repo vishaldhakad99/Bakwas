@@ -5,6 +5,7 @@ import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { logger } from '../utils/logger.js';
 import { parseRawPhone } from '../utils/phone.js';
+import { assertObjectId } from '../utils/objectId.js';
 
 export const getContacts = async (req, res, next) => {
   try {
@@ -116,6 +117,8 @@ export const deleteContact = async (req, res, next) => {
     const { contactId } = req.params;
     const userId = req.user._id;
 
+    assertObjectId(contactId, 'contact ID');
+
     const deleted = await Contact.findOneAndDelete({ _id: contactId, userId });
     if (!deleted) {
       throw new ApiError(404, 'Contact not found');
@@ -132,8 +135,15 @@ export const blockContact = async (req, res, next) => {
     const { targetUserId, reason } = req.body;
     const userId = req.user._id;
 
+    assertObjectId(targetUserId, 'target user ID');
+
     if (targetUserId === userId.toString()) {
       throw new ApiError(400, 'Cannot block yourself');
+    }
+
+    const targetExists = await User.exists({ _id: targetUserId, isDeleted: false });
+    if (!targetExists) {
+      throw new ApiError(404, 'Target user not found');
     }
 
     const existing = await BlockedUser.findOne({ blockerId: userId, blockedUserId: targetUserId });
@@ -141,7 +151,7 @@ export const blockContact = async (req, res, next) => {
       await BlockedUser.create({
         blockerId: userId,
         blockedUserId: targetUserId,
-        reason: reason || ''
+        reason: reason ? String(reason).trim() : ''
       });
     }
 
@@ -155,6 +165,8 @@ export const unblockContact = async (req, res, next) => {
   try {
     const { targetUserId } = req.body;
     const userId = req.user._id;
+
+    assertObjectId(targetUserId, 'target user ID');
 
     await BlockedUser.deleteOne({ blockerId: userId, blockedUserId: targetUserId });
 
@@ -170,7 +182,8 @@ export const getBlockedContacts = async (req, res, next) => {
 
     const blocked = await BlockedUser.find({ blockerId: userId })
       .populate('blockedUserId', 'fullName username formattedPhone avatar')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.status(200).json(new ApiResponse(200, blocked));
   } catch (error) {
@@ -182,6 +195,11 @@ export const reportUser = async (req, res, next) => {
   try {
     const { reportedUserId, reason } = req.body;
     const userId = req.user._id;
+
+    assertObjectId(reportedUserId, 'reported user ID');
+    if (reportedUserId === userId.toString()) {
+      throw new ApiError(400, 'Cannot report yourself');
+    }
 
     logger.warn(`[AUDIT REPORT] User ${userId} reported user ${reportedUserId} for reason: ${reason}`);
 
