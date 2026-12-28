@@ -73,6 +73,11 @@ export const rotateRefreshToken = async (rawRefreshToken, deviceId, deviceInfo =
     throw new ApiError(401, 'Invalid or expired refresh token');
   }
 
+  if (existingToken.deviceId && deviceId && existingToken.deviceId !== deviceId) {
+    logger.warn(`Device mismatch during refresh token rotation for user ${existingToken.userId}`);
+    throw new ApiError(401, 'Refresh token does not match this device');
+  }
+
   // Token reuse detection: if token is already revoked, someone may have stolen it!
   if (existingToken.revoked) {
     logger.warn(`Potential token theft detected for user ${existingToken.userId}. Revoking all sessions.`);
