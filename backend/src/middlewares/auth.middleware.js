@@ -46,9 +46,14 @@ export const verifyJWT = async (req, res, next) => {
         throw new ApiError(401, 'Session has been revoked or expired');
       }
 
-      // Update last active
-      session.lastActiveAt = new Date();
-      await session.save();
+      // Throttle lastActiveAt DB writes to at most once per minute per session
+      const lastActiveMs = session.lastActiveAt ? new Date(session.lastActiveAt).getTime() : 0;
+      if (Date.now() - lastActiveMs > 60 * 1000) {
+        DeviceSession.updateOne(
+          { _id: session._id },
+          { $set: { lastActiveAt: new Date() } }
+        ).catch(() => {});
+      }
     }
 
     req.user = user;

@@ -2,7 +2,23 @@ import { User } from '../models/User.js';
 import { Contact } from '../models/Contact.js';
 import { OTPVerification } from '../models/OTPVerification.js';
 import { createAndSendOTP, verifyOTP } from '../services/otp.service.js';
-import { createSessionAndTokens, rotateRefreshToken, revokeSession, revokeAllSessions } from '../services/token.service.js';
+import {
+  createSessionAndTokens,
+  generateAccessToken,
+  rotateRefreshToken,
+  revokeSession,
+  revokeAllSessions
+} from '../services/token.service.js';
+
+const getAccessCookieOptions = () => {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    maxAge: 15 * 60 * 1000
+  };
+};
 import { ApiError } from '../utils/apiError.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { logger } from '../utils/logger.js';
@@ -93,12 +109,7 @@ export const verifyAndAuthenticate = async (req, res, next) => {
     });
 
     // Set secure HTTP-only cookies
-    res.cookie('accessToken', tokens.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 15 * 60 * 1000 // 15 mins
-    });
+    res.cookie('accessToken', tokens.accessToken, getAccessCookieOptions());
 
     return res.status(200).json(
       new ApiResponse(200, {
@@ -135,15 +146,9 @@ export const refreshAccessToken = async (req, res, next) => {
       throw new ApiError(401, 'User account no longer valid');
     }
 
-    const { generateAccessToken } = await import('../services/token.service.js');
     const newAccessToken = generateAccessToken(user, deviceId);
 
-    res.cookie('accessToken', newAccessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 15 * 60 * 1000
-    });
+    res.cookie('accessToken', newAccessToken, getAccessCookieOptions());
 
     return res.status(200).json(
       new ApiResponse(200, {
@@ -165,7 +170,8 @@ export const logout = async (req, res, next) => {
       await revokeSession(userId, deviceId);
     }
 
-    res.clearCookie('accessToken');
+    const { maxAge: _ignored, ...clearOpts } = getAccessCookieOptions();
+    res.clearCookie('accessToken', clearOpts);
 
     return res.status(200).json(
       new ApiResponse(200, null, 'Logged out successfully')
@@ -179,7 +185,8 @@ export const logoutAllDevices = async (req, res, next) => {
   try {
     const userId = req.user._id;
     await revokeAllSessions(userId);
-    res.clearCookie('accessToken');
+    const { maxAge: _ignored, ...clearOpts } = getAccessCookieOptions();
+    res.clearCookie('accessToken', clearOpts);
 
     return res.status(200).json(
       new ApiResponse(200, null, 'Logged out from all devices successfully')
@@ -235,7 +242,8 @@ export const deleteAccount = async (req, res, next) => {
 
     // Revoke all sessions
     await revokeAllSessions(userId);
-    res.clearCookie('accessToken');
+    const { maxAge: _ignored, ...clearOpts } = getAccessCookieOptions();
+    res.clearCookie('accessToken', clearOpts);
 
     return res.status(200).json(
       new ApiResponse(200, null, 'Account deleted successfully')
