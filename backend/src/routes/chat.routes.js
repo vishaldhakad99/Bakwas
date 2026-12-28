@@ -16,14 +16,18 @@ import {
 import { verifyJWT } from '../middlewares/auth.middleware.js';
 import { messageLimiter } from '../middlewares/rateLimiter.middleware.js';
 import { validate } from '../middlewares/validation.middleware.js';
-import { sendMessageSchema, messageActionSchema } from '../utils/validators.js';
+import {
+  sendMessageSchema,
+  messageActionSchema,
+  getOrCreateConversationSchema
+} from '../utils/validators.js';
 
 const router = Router();
 
 router.use(verifyJWT);
 
 router.get('/conversations', getConversations);
-router.post('/conversations', getOrCreateConversation);
+router.post('/conversations', validate(getOrCreateConversationSchema), getOrCreateConversation);
 router.get('/conversations/:conversationId/messages', getMessages);
 router.post('/messages', messageLimiter, validate(sendMessageSchema), sendMessage);
 router.put('/messages/:messageId', validate(messageActionSchema), editMessage);

@@ -95,7 +95,91 @@ export const sendMessageSchema = z.object({
 
 export const messageActionSchema = z.object({
   body: z.object({
-    emoji: z.string().optional(),
+    emoji: z.string().max(16).optional(),
     newContent: z.string().max(10000).optional()
+  })
+});
+
+export const getOrCreateConversationSchema = z.object({
+  body: z.object({
+    recipientId: z.string().min(1, 'Recipient ID is required')
+  })
+});
+
+export const addGroupMembersSchema = z.object({
+  body: z.object({
+    userIds: z.array(z.string().min(1)).min(1, 'At least one user ID is required')
+  })
+});
+
+export const updateGroupSchema = z.object({
+  body: z.object({
+    name: z.string().min(1).max(100).optional(),
+    description: z.string().max(500).optional(),
+    settings: z.object({
+      onlyAdminsCanSend: z.boolean().optional(),
+      onlyAdminsCanEditInfo: z.boolean().optional()
+    }).optional()
+  })
+});
+
+export const initiateCallSchema = z.object({
+  body: z.object({
+    receiverId: z.string().min(1, 'Receiver ID is required'),
+    callType: z.enum(['voice', 'video']).default('voice'),
+    conversationId: z.string().nullable().optional()
+  })
+});
+
+export const updateCallStatusSchema = z.object({
+  body: z.object({
+    status: z.enum(['initiated', 'ringing', 'accepted', 'rejected', 'missed', 'ended', 'busy']),
+    endReason: z.enum([
+      'completed',
+      'declined',
+      'timeout',
+      'network_error',
+      'busy',
+      'cancelled',
+      'caller_ended'
+    ]).nullable().optional()
+  })
+});
+
+export const addContactSchema = z.object({
+  body: z.object({
+    phoneNumber: z.string().min(5).max(25).optional(),
+    contactPhone: z.string().min(5).max(25).optional(),
+    countryCode: z.string().min(1).max(6).optional(),
+    customName: z.string().min(1, 'Contact name is required').max(60),
+    notes: z.string().max(300).optional()
+  }).refine((data) => Boolean(data.phoneNumber || data.contactPhone), {
+    message: 'Mobile phone number is required'
+  })
+});
+
+export const targetUserActionSchema = z.object({
+  body: z.object({
+    targetUserId: z.string().min(1, 'Target user ID is required'),
+    reason: z.string().max(300).optional()
+  })
+});
+
+export const reportUserSchema = z.object({
+  body: z.object({
+    reportedUserId: z.string().min(1, 'Reported user ID is required'),
+    reason: z.string().min(2, 'Please specify a reason').max(500)
+  })
+});
+
+export const pushSubscriptionSchema = z.object({
+  body: z.object({
+    subscription: z.object({
+      endpoint: z.string().url('Invalid push endpoint URL'),
+      keys: z.object({
+        p256dh: z.string().min(1),
+        auth: z.string().min(1)
+      })
+    })
   })
 });
