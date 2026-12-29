@@ -7,15 +7,19 @@ class SoundService {
 
   getAudioContext() {
     if (!this.ctx) {
+      
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
+        
         this.ctx = new AudioCtx();
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
+      
     }
     return this.ctx;
+    
   }
 
   // Incoming call ringtone
