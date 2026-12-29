@@ -10,7 +10,6 @@ class SoundService {
       
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
-        
         this.ctx = new AudioCtx();
       }
     }
@@ -18,11 +17,9 @@ class SoundService {
       this.ctx.resume();
       
     }
-    return this.ctx;
-    
+    return this.ctx; 
   }
 
-  // Incoming call ringtone
   playIncomingRing() {
     if (this.isRinging) return;
     this.isRinging = true;
